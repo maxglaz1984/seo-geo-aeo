@@ -12,7 +12,9 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from app.database import Base, SessionLocal, engine
+# engine импортируется под псевдонимом, чтобы не конфликтовать с переменной
+# цикла `for engine in (...)` внутри seed() (иначе Python сочтёт engine локальной)
+from app.database import Base, SessionLocal, engine as db_engine
 from app.connectors.registry import DEFAULT_ENABLED, SOURCE_META
 from app.models import (
     AIAnswer,
@@ -56,7 +58,7 @@ def build_phrases() -> list[str]:
 
 
 def seed():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=db_engine)
     db = SessionLocal()
     try:
         if db.scalar(select(User).where(User.username == "admin")):
