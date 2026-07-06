@@ -1,0 +1,91 @@
+# Единый манифест развёртывания (раздел 3.2 ВКР): все сервисы системы
+# поднимаются в согласованных версиях одной командой `docker compose up`.
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: vvi
+      POSTGRES_PASSWORD: vvi
+      POSTGRES_DB: vvi
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vvi"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:23.8-alpine
+    environment:
+      CLICKHOUSE_DB: vvi
+    volumes:
+      - ch_data:/var/lib/clickhouse
+    profiles: ["clickhouse"]   # опциональный профиль: docker compose --profile clickhouse up
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+
+  api:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg2://vvi:vvi@postgres:5432/vvi
+      REDIS_URL: redis://redis:6379/0
+      CLICKHOUSE_HOST: clickhouse
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m scripts.seed_demo &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg2://vvi:vvi@postgres:5432/vvi
+      REDIS_URL: redis://redis:6379/0
+      CLICKHOUSE_HOST: clickhouse
+    depends_on:
+      - api
+      - redis
+    command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=4
+    volumes:
+      - snapshots:/data/snapshots
+
+  beat:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg2://vvi:vvi@postgres:5432/vvi
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - worker
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+
+  web:
+    build: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  pg_data:
+  ch_data:
+  redis_data:
+  snapshots:

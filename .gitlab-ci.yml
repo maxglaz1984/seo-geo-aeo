@@ -1,0 +1,21 @@
+# Вариант CI для GitLab (в ВКР заявлен GitLab CI; для GitHub — .github/workflows/ci.yml)
+stages:
+  - test
+  - build
+
+backend-tests:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - cd backend
+    - pip install -r requirements-dev.txt
+    - ruff check app tests
+    - pytest -v
+
+frontend-build:
+  stage: build
+  image: node:20-alpine
+  script:
+    - cd frontend
+    - npm install
+    - npm run build
