@@ -71,7 +71,7 @@ def collect_all_projects():
 
 @celery_app.task(name="app.tasks.collect.serp_crawl_project")
 def serp_crawl_project(project_id: int) -> dict:
-    """Обход выдачи: органические позиции и мониторинг ИИ-блоков (сценарий табл. 5)."""
+    """Обход выдачи: органические позиции и мониторинг ИИ-блоков (сценарий приложения 5, таблица П.5)."""
     db = SessionLocal()
     try:
         project = db.get(Project, project_id)
@@ -110,7 +110,7 @@ def serp_crawl_project(project_id: int) -> dict:
                         snapshot_path=result.snapshot_path, checked_at=now,
                     ))
                 elif kw.ai_monitor:
-                    # состояние «no_AI_present» (альтернативный поток табл. 5)
+                    # состояние «no_AI_present» (альтернативный поток таблицы П.5)
                     db.add(AIAnswer(keyword_id=kw.id,
                                     ai_engine=(AIEngine.yandex_neuro if engine == "yandex"
                                                else AIEngine.google_aio),

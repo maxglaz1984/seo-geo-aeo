@@ -9,13 +9,12 @@
 from dataclasses import dataclass
 
 from app.kpi.catalog import GROUP_NAMES, KPI_BY_CODE
-from app.kpi.normalize import normalize_value
+from app.kpi.normalize import Ranges, normalize_value
 
 # Справочник типовых работ: код KPI → (тип, заголовок, трудоёмкость в чел.-часах)
 RULES: dict[str, tuple[str, str, float]] = {
     # SEO — семантика и контент
     "avg_position": ("content_rework", "Доработать страницы под просевшие запросы", 8.0),
-    "top3_share": ("content_rework", "Усилить страницы на границе ТОП-3", 8.0),
     "top10_share": ("semantic_expand", "Расширить покрытие интентов семантического ядра", 12.0),
     "visibility_index": ("semantic_expand", "Проработать видимость по конкурентным кластерам", 12.0),
     "organic_ctr": ("snippet_rework", "Переработать заголовки и описания сниппетов", 4.0),
@@ -39,6 +38,7 @@ RULES: dict[str, tuple[str, str, float]] = {
     "ai_block_share": ("aeo_monitor", "Расширить список фраз ИИ-мониторинга", 1.0),
     "ai_citation_share": ("aeo_content", "Повысить структурированность контента под генеративные ответы", 10.0),
     "ai_cite_position": ("aeo_content", "Усилить экспертность и цитируемость материалов (E-E-A-T)", 10.0),
+    "voice_answer_share": ("aeo_answer", "Вынести прямой ответ в первые предложения страниц", 6.0),
     "schema_completeness": ("schema_markup", "Дополнить микроразметку Schema.org (FAQPage, HowTo)", 4.0),
 }
 
@@ -70,12 +70,14 @@ def generate_recommendations(
     group_weights: dict[str, float],
     forecast_worsening: set[str] | None = None,
     persistent_codes: set[str] | None = None,
+    ranges: Ranges = None,
 ) -> list[Draft]:
     """Формирует черновики рекомендаций по отклонившимся показателям.
 
     forecast_worsening — коды KPI, по которым прогноз предсказывает ухудшение;
     persistent_codes — коды, отклонение которых наблюдается ≥ 2 периодов подряд.
     Единичный выброс, не подтверждённый прогнозом, получает низкий приоритет.
+    ranges — проектные границы нормирования (раздел 2.2).
     """
     forecast_worsening = forecast_worsening or set()
     persistent_codes = persistent_codes or set()
@@ -86,7 +88,7 @@ def generate_recommendations(
         rule = RULES.get(code)
         if kpi is None or rule is None:
             continue
-        score = normalize_value(kpi, value)
+        score = normalize_value(kpi, value, ranges)
         if score >= SCORE_TRIGGER:
             continue
 

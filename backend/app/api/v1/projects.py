@@ -6,6 +6,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_project
 from app.connectors.registry import DEFAULT_ENABLED, SOURCE_META
 from app.database import get_db
+from app.kpi.catalog import KPI_BY_CODE
+from app.kpi.normalize import effective_range
+from app.kpi.quality import InvariantViolation, check_weights
 from app.models import Keyword, Notification, Project, ProjectSource, User
 from app.schemas import (
     KeywordBulkIn,
@@ -50,11 +53,19 @@ def create_project(body: ProjectCreate, db: Session = Depends(get_db),
 def update_project(body: ProjectUpdate, project: Project = Depends(get_project),
                    db: Session = Depends(get_db), _: User = Depends(require_writer)):
     updates = body.model_dump(exclude_unset=True)
-    if "vvi_weights" in updates:
-        total = sum(updates["vvi_weights"].values())
-        if abs(total - 1.0) > 1e-6:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                f"Сумма весов групп должна равняться 1 (получено {total})")
+    # Инварианты конфигурации проверяются тем же кодом, что и в расчётном ядре
+    # (раздел 2.2.1), чтобы некорректная настройка отвергалась на границе системы,
+    # а не приводила к остановке еженедельного цикла
+    try:
+        if "vvi_weights" in updates:
+            check_weights(updates["vvi_weights"])
+        for code, bounds in (updates.get("kpi_ranges") or {}).items():
+            kpi = KPI_BY_CODE.get(code)
+            if kpi is None:
+                raise InvariantViolation(f"Неизвестный показатель «{code}»")
+            effective_range(kpi, {code: bounds})
+    except InvariantViolation as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
     for field, value in updates.items():
         setattr(project, field, value)
     db.commit()

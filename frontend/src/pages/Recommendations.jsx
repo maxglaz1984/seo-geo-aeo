@@ -143,7 +143,7 @@ export default function Recommendations() {
             <div className="card rec-card" key={rec.id}>
               <div className="rec-head">
                 <span className="priority-badge" title="Приоритет">
-                  {fmtNum(rec.priority)}
+                  {fmtNum(rec.priority, 2)}
                 </span>
                 <span className={'tag tag-' + (rec.group || 'seo')}>
                   {GROUP_LABELS[rec.group] || rec.group}

@@ -93,6 +93,7 @@ export default function Dashboard() {
   const current = vvi?.current || null;
   const series = vvi?.series || [];
   const groups = current?.groups || null;
+  const quality = vvi?.quality || null;
   const notifications = data?.notifications || [];
   const topRecs = data?.top_recommendations || [];
   const hasAny =
@@ -116,6 +117,20 @@ export default function Dashboard() {
       <p className="page-subtitle">
         Проект: {project.name} ({project.domain})
       </p>
+
+      {quality && !quality.reliable && (
+        <div className="alert alert-warning">
+          Индекс помечен признаком «неполные данные»: недостаточно показателей по
+          группам{' '}
+          {quality.incomplete_groups
+            .map((g) => GROUP_LABELS[g] || g)
+            .join(', ')}
+          . Сигналы и рекомендации не формируются до восполнения данных.
+        </div>
+      )}
+      {quality?.cross_check && (
+        <div className="alert alert-warning">{quality.cross_check}</div>
+      )}
 
       <div className="kpi-grid">
         <KpiTile
@@ -289,7 +304,7 @@ export default function Dashboard() {
             <ul className="top-recs-list">
               {topRecs.slice(0, 5).map((r) => (
                 <li key={r.id} className="top-rec-item">
-                  <span className="priority-badge">{fmtNum(r.priority)}</span>
+                  <span className="priority-badge">{fmtNum(r.priority, 2)}</span>
                   <span className={'tag tag-' + (r.group || 'seo')}>
                     {GROUP_LABELS[r.group] || r.group}
                   </span>

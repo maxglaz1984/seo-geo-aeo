@@ -36,7 +36,8 @@ class ProjectUpdate(BaseModel):
     region: str | None = None
     region_id: int | None = None
     engines: list[str] | None = None
-    vvi_weights: dict[str, float] | None = None
+    vvi_weights: dict[str, float] | None = None      # веса групп Wg
+    kpi_ranges: dict[str, list[float]] | None = None  # границы kᵢ,min/kᵢ,max по проекту
     vvi_threshold: float | None = None
     vvi_max_drop: float | None = None
 
@@ -50,6 +51,7 @@ class ProjectOut(BaseModel):
     region_id: int
     engines: list
     vvi_weights: dict
+    kpi_ranges: dict
     vvi_threshold: float
     vvi_max_drop: float
     created_at: datetime

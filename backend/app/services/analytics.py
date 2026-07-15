@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.kpi.catalog import KPI_BY_CODE
+from app.kpi.quality import cross_check_business_metric
 from app.kpi.vvi import VVIResult, compute_vvi
 from app.models import AIAnswer, Keyword, Metric, Project, Ranking, RecStatus, Recommendation
 
@@ -18,12 +19,18 @@ def _week_start(ts: datetime) -> datetime:
 
 
 def weekly_raw_values(db: Session, project_id: int, weeks: int = 26) -> dict[datetime, dict[str, float]]:
-    """Средненедельные сырые значения KPI: {начало недели: {код: значение}}."""
+    """Средненедельные сырые значения KPI: {начало недели: {код: значение}}.
+
+    Учитываются только общесайтовые замеры (url не задан). Постраничные строки
+    того же показателя — например, LCP отдельных страниц из аудита Core Web
+    Vitals — описывают конкретный URL, а не проект целиком, и в свёртку индекса
+    не входят: иначе несколько проблемных страниц смещали бы групповой агрегат.
+    """
     since = datetime.now(timezone.utc) - timedelta(weeks=weeks)
     rows = db.execute(
         select(Metric.metric_code, Metric.ts, Metric.value)
         .where(Metric.project_id == project_id, Metric.ts >= since,
-               Metric.metric_code.in_(list(KPI_BY_CODE)))
+               Metric.url == "", Metric.metric_code.in_(list(KPI_BY_CODE)))
     ).all()
 
     acc: dict[tuple[datetime, str], list[float]] = defaultdict(list)
@@ -38,31 +45,52 @@ def weekly_raw_values(db: Session, project_id: int, weeks: int = 26) -> dict[dat
 
 def vvi_series(db: Session, project: Project, weeks: int = 26) -> list[dict]:
     """Недельный ряд индекса VVI с органическим трафиком для сводного графика."""
+    return [point for point, _ in _vvi_points(db, project, weeks)]
+
+
+def _vvi_points(db: Session, project: Project, weeks: int = 26) -> list[tuple[dict, VVIResult]]:
+    """Недельный ряд вместе с полными результатами свёртки (нужны признаки полноты)."""
     weekly = weekly_raw_values(db, project.id, weeks)
-    series = []
+    points = []
     for week, raw in weekly.items():
-        result = compute_vvi(raw, project.vvi_weights)
-        traffic = raw.get("organic_traffic", 0.0)
-        series.append({
+        result = compute_vvi(raw, project.vvi_weights, project.kpi_ranges)
+        points.append(({
             "date": week.date().isoformat(),
             "vvi": result.vvi,
             "groups": result.group_scores,
-            "organic_traffic": round(traffic),
-        })
-    return series
+            "organic_traffic": round(raw.get("organic_traffic", 0.0)),
+        }, result))
+    return points
+
+
+def data_quality(result: VVIResult, series: list[dict]) -> dict:
+    """Признаки достоверности индекса для интерфейса (раздел 2.2.1)."""
+    return {
+        "reliable": result.reliable,
+        "incomplete_groups": list(result.incomplete_groups),
+        "completeness": {
+            g: {"expected": c.expected, "present": c.present,
+                "missing_share": c.missing_share, "incomplete": c.incomplete}
+            for g, c in result.completeness.items()
+        },
+        "cross_check": cross_check_business_metric(series),
+    }
 
 
 def vvi_current(db: Session, project: Project, weeks: int = 26) -> dict:
-    series = vvi_series(db, project, weeks)
-    if not series:
-        return {"vvi": None, "delta_month": None, "groups": {}, "series": []}
-    current = series[-1]
+    points = _vvi_points(db, project, weeks)
+    if not points:
+        return {"vvi": None, "delta_month": None, "groups": {}, "series": [],
+                "quality": None}
+    series = [p for p, _ in points]
+    current, result = points[-1]
     month_ago = series[-5] if len(series) >= 5 else series[0]
     return {
         "vvi": current["vvi"],
         "delta_month": round(current["vvi"] - month_ago["vvi"], 1),
         "groups": current["groups"],
         "series": series,
+        "quality": data_quality(result, series),
     }
 
 
@@ -208,9 +236,14 @@ def webvitals_summary(db: Session, project_id: int, strategy: str = "mobile") ->
                 pages.append({"url": m.url, "metric": m.metric_code.upper(),
                               "value": m.value, "status": status})
             continue
-        if m.metric_code not in metrics:
+        # Строки идут от новых к старым, поэтому берётся первое вхождение кода.
+        # Проверять принадлежность нужно по ключу, под которым значение и
+        # сохраняется: иначе для cwv_good_share (ключ good_share) условие всегда
+        # истинно, каждая строка перезаписывает предыдущую и на экран попадает
+        # самое старое значение вместо последнего.
+        code_key = "good_share" if m.metric_code == "cwv_good_share" else m.metric_code
+        if code_key not in metrics:
             unit, threshold = CWV_META[m.metric_code]
-            code_key = "good_share" if m.metric_code == "cwv_good_share" else m.metric_code
             metrics[code_key] = {
                 "value": round(m.value, 3), "threshold": threshold,
                 "status": _cwv_status(m.metric_code, m.value),
@@ -226,7 +259,7 @@ def webvitals_summary(db: Session, project_id: int, strategy: str = "mobile") ->
 
 
 def dashboard_payload(db: Session, project: Project) -> dict:
-    """Данные сводного дашборда (рисунок 10 ВКР)."""
+    """Данные сводного дашборда (рисунок 8 ВКР)."""
     vvi = vvi_current(db, project)
     summary = rankings_summary(db, project.id, period_days=30)
 
@@ -252,6 +285,13 @@ def dashboard_payload(db: Session, project: Project) -> dict:
 
     ai = ai_answers_summary(db, project.id, period_days=30)
 
+    # Опережающий сигнал: прогноз индекса, сохранённый аналитическим циклом
+    forecast_row = db.scalar(
+        select(Metric).where(Metric.project_id == project.id,
+                             Metric.metric_code == "vvi_forecast_4w")
+        .order_by(Metric.ts.desc())
+    )
+
     # дата первой внедрённой рекомендации — отметка «внедрение» на графике
     first_done = db.scalar(
         select(func.min(Recommendation.created_at))
@@ -261,8 +301,9 @@ def dashboard_payload(db: Session, project: Project) -> dict:
         "vvi": {
             "current": {"vvi": vvi["vvi"], "delta_month": vvi["delta_month"],
                         "groups": vvi["groups"]},
+            "quality": vvi["quality"],
             "series": vvi["series"],
-            "forecast_4w": None,  # заполняется маршрутом из сохранённой метрики
+            "forecast_4w": round(forecast_row.value, 1) if forecast_row else None,
             "implementation_date": first_done.date().isoformat() if first_done else None,
         },
         "top10_count": {"value": top10_now, "delta": top10_now - top10_prev},

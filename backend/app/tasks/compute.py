@@ -1,4 +1,4 @@
-"""Аналитический цикл (блок-схема рисунка 9 ВКР):
+"""Аналитический цикл (блок-схема рисунка 7 ВКР):
 
 загрузка метрик → расчёт KPI по группам → нормирование → свёртка VVI →
 пороговое правило → [прогноз → формирование рекомендаций] | фиксация снимка.
@@ -12,6 +12,8 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.etl.load import load_facts
 from app.connectors.base import FactRow
+from app.kpi.catalog import GROUP_NAMES
+from app.kpi.quality import InvariantViolation, cross_check_business_metric
 from app.kpi.vvi import compute_vvi, deviation_signal
 from app.models import (
     Keyword,
@@ -47,12 +49,43 @@ def analytics_cycle(project_id: int) -> dict:
         if not raw:
             return {"project_id": project_id, "status": "no_data"}
 
-        # Свёртка VVI и пороговое правило управления по отклонению
-        result = compute_vvi(raw, project.vvi_weights)
-        series = vvi_series(db, project)
+        # Свёртка VVI и пороговое правило управления по отклонению.
+        # Нарушение инварианта расчётного ядра останавливает расчёт по проекту:
+        # инцидент фиксируется в журнале и ленте уведомлений, а не даёт
+        # молчаливо искажённое число (раздел 2.2.1).
+        try:
+            result = compute_vvi(raw, project.vvi_weights, project.kpi_ranges)
+            series = vvi_series(db, project)
+        except InvariantViolation as exc:
+            logger.error("Расчёт индекса по проекту %s остановлен: %s", project_id, exc)
+            db.add(Notification(project_id=project_id, level="error",
+                                message=f"Расчёт индекса остановлен. {exc}"))
+            db.commit()
+            return {"project_id": project_id, "status": "invariant_violation",
+                    "reason": str(exc)}
+
+        # Кросс-проверка индекса с независимой бизнес-метрикой
+        divergence = cross_check_business_metric(series)
+        if divergence:
+            logger.warning("Проект %s: %s", project_id, divergence)
+            db.add(Notification(project_id=project_id, level="warning", message=divergence))
+
         previous = series[-2]["vvi"] if len(series) >= 2 else None
         need_recs, reason = deviation_signal(result.vvi, previous,
-                                             project.vvi_threshold, project.vvi_max_drop)
+                                             project.vvi_threshold, project.vvi_max_drop,
+                                             reliable=result.reliable)
+
+        # Индекс, рассчитанный по неполному составу показателей, исключается
+        # из формирования сигналов до устранения причины (раздел 2.2.1)
+        if not result.reliable:
+            groups = ", ".join(GROUP_NAMES[g] for g in result.incomplete_groups)
+            logger.warning("Проект %s: неполные данные по группам %s", project_id, groups)
+            db.add(Notification(
+                project_id=project_id, level="warning",
+                message=(f"Индекс помечен признаком «неполные данные»: недостаточно "
+                         f"показателей по группам — {groups}. Сигналы и рекомендации "
+                         f"не формируются до восполнения данных."),
+            ))
 
         now = datetime.now(timezone.utc)
         if not need_recs:
@@ -93,7 +126,8 @@ def analytics_cycle(project_id: int) -> dict:
                                       if k in result.normalized and result.normalized[k] < 70)
 
         drafts = generate_recommendations(raw, project.vvi_weights,
-                                          forecast_worsening, persistent)
+                                          forecast_worsening, persistent,
+                                          ranges=project.kpi_ranges)
         # Не дублируем уже открытые рекомендации по тому же показателю
         open_codes = set(db.scalars(select(Recommendation.metric_code).where(
             Recommendation.project_id == project_id,

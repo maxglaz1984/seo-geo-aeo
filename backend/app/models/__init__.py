@@ -89,10 +89,15 @@ class Project(Base):
     region: Mapped[str] = mapped_column(String(128), default="Москва")
     region_id: Mapped[int] = mapped_column(Integer, default=213)  # код региона (Яндекс: 213 — Москва)
     engines: Mapped[list] = mapped_column(JSON, default=lambda: ["yandex", "google"])
-    # Веса групп показателей для свёртки VVI (Σw = 1), настраиваются экспертом
+    # Веса групп показателей Wg для верхнего уровня свёртки VVI (Σ Wg = 1),
+    # задаются экспертно по типу проекта (раздел 2.2)
     vvi_weights: Mapped[dict] = mapped_column(
         JSON, default=lambda: {"seo": 0.4, "tech": 0.2, "geo": 0.2, "aeo": 0.2}
     )
+    # Границы нормирования kᵢ,min/kᵢ,max по статистике проекта за предшествующий
+    # период: {код KPI: [min, max]}. Перекрывают нормативные умолчания каталога
+    # для масштабозависимых показателей (трафик, страницы, ссылочная масса)
+    kpi_ranges: Mapped[dict] = mapped_column(JSON, default=dict)
     vvi_threshold: Mapped[float] = mapped_column(Float, default=60.0)  # V*
     vvi_max_drop: Mapped[float] = mapped_column(Float, default=2.0)    # δ
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -135,7 +140,7 @@ class Ranking(Base):
 
 
 class Metric(Base):
-    """Каноническая строка «один факт — одна строка» (таблица 11 ВКР)."""
+    """Каноническая строка «один факт — одна строка» (таблица 5 ВКР)."""
 
     __tablename__ = "metrics"
 

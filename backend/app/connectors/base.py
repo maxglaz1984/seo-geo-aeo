@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class FactRow:
-    """Каноническая строка «один факт — одна строка» (таблица 11 ВКР)."""
+    """Каноническая строка «один факт — одна строка» (таблица 5 ВКР)."""
 
     project_id: int
     source: str

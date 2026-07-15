@@ -28,12 +28,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.collect.collect_all_projects",
         "schedule": crontab(hour=3, minute=0),
     },
-    # Ежесуточный обход SERP-парсером (позиции + ИИ-блоки), сценарий табл. 5
+    # Ежесуточный обход SERP-парсером (позиции + ИИ-блоки), сценарий приложения 5 (таблица П.5)
     "serp-crawl-daily": {
         "task": "app.tasks.collect.serp_crawl_all_projects",
         "schedule": crontab(hour=4, minute=30),
     },
-    # Еженедельный аудит Core Web Vitals (свежесть CrUX ≤ 28 дней), сценарий табл. 6
+    # Еженедельный аудит Core Web Vitals (свежесть CrUX ≤ 28 дней), сценарий приложения 6 (таблица П.6)
     "cwv-audit-weekly": {
         "task": "app.tasks.collect.cwv_audit_all_projects",
         "schedule": crontab(hour=6, minute=0, day_of_week=1),
