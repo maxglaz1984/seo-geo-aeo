@@ -21,6 +21,7 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     role: str
+    totp_enabled: bool = False
 
 
 class ProjectCreate(BaseModel):

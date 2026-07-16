@@ -75,6 +75,11 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(Enum(Role), default=Role.specialist)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Двухфакторная аутентификация TOTP (раздел 1.3.4). Секрет хранится только
+    # для учётных записей, у которых второй фактор подключён и подтверждён;
+    # до подтверждения totp_enabled остаётся False, и вход идёт по одному фактору
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     projects: Mapped[list["Project"]] = relationship(back_populates="owner")

@@ -32,6 +32,12 @@ export default function Layout() {
     }
   }, []);
 
+  const reloadUser = useCallback(async () => {
+    const me = await api.get('/auth/me').catch(() => null);
+    if (me) setUser(me);
+    return me;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -101,7 +107,6 @@ export default function Layout() {
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-footer">Магистерская ВКР, 2026</div>
       </aside>
 
       <div className="main-area">
@@ -142,7 +147,7 @@ export default function Layout() {
         </header>
 
         <main className="content">
-          <Outlet context={{ project, projects, reloadProjects, user }} />
+          <Outlet context={{ project, projects, reloadProjects, user, reloadUser }} />
         </main>
       </div>
     </div>

@@ -9,7 +9,7 @@ const GA4_WARNING =
   'Ответственность лежит на операторе персональных данных.';
 
 export default function Settings() {
-  const { project, projects, reloadProjects } = useOutletContext();
+  const { project, projects, reloadProjects, user, reloadUser } = useOutletContext();
 
   // --- Создание проекта ---
   const [newProject, setNewProject] = useState({
@@ -38,6 +38,25 @@ export default function Settings() {
   // --- Сбор данных ---
   const [collectMsg, setCollectMsg] = useState('');
   const [collecting, setCollecting] = useState(false);
+
+  // --- Веса групп VVI и пороговое правило ---
+  const [weights, setWeights] = useState(null);
+  const [threshold, setThreshold] = useState('');
+  const [maxDrop, setMaxDrop] = useState('');
+  const [weightsMsg, setWeightsMsg] = useState('');
+  const [weightsErr, setWeightsErr] = useState('');
+  const [savingWeights, setSavingWeights] = useState(false);
+
+  // --- Экспорт отчёта ---
+  const [reportErr, setReportErr] = useState('');
+  const [exporting, setExporting] = useState('');
+
+  // --- Двухфакторная аутентификация ---
+  const [totpSetup, setTotpSetup] = useState(null); // {secret, otpauth_uri}
+  const [totpCode, setTotpCode] = useState('');
+  const [totpMsg, setTotpMsg] = useState('');
+  const [totpErr, setTotpErr] = useState('');
+  const [totpBusy, setTotpBusy] = useState(false);
 
   const loadKeywords = useCallback(async () => {
     if (!project) return;
@@ -76,7 +95,14 @@ export default function Settings() {
     loadSources();
     setCollectMsg('');
     setKwMsg('');
-  }, [loadKeywords, loadSources]);
+    setWeightsMsg('');
+    setWeightsErr('');
+    if (project) {
+      setWeights({ ...project.vvi_weights });
+      setThreshold(String(project.vvi_threshold ?? ''));
+      setMaxDrop(String(project.vvi_max_drop ?? ''));
+    }
+  }, [loadKeywords, loadSources, project]);
 
   // --- Обработчики: проекты ---
   async function handleCreateProject(e) {
@@ -196,10 +222,115 @@ export default function Settings() {
     }
   }
 
+  // --- Обработчики: веса групп VVI ---
+  const weightsSum = weights
+    ? Object.values(weights).reduce((s, v) => s + (Number(v) || 0), 0)
+    : 0;
+
+  function handleWeightChange(group, value) {
+    setWeights((prev) => ({ ...prev, [group]: value === '' ? '' : Number(value) }));
+    setWeightsMsg('');
+  }
+
+  async function handleSaveWeights(e) {
+    e.preventDefault();
+    setWeightsErr('');
+    setWeightsMsg('');
+    if (Math.abs(weightsSum - 1) > 1e-6) {
+      setWeightsErr(`Сумма весов групп должна равняться 1 (сейчас ${fmtNum(weightsSum, 2)}).`);
+      return;
+    }
+    setSavingWeights(true);
+    try {
+      await api.patch(`/projects/${project.id}`, {
+        vvi_weights: weights,
+        vvi_threshold: Number(threshold),
+        vvi_max_drop: Number(maxDrop),
+      });
+      setWeightsMsg('Настройки индекса сохранены.');
+      await reloadProjects();
+    } catch (err) {
+      setWeightsErr(err.message);
+    } finally {
+      setSavingWeights(false);
+    }
+  }
+
+  async function handleExport(fmt) {
+    if (!project) return;
+    setReportErr('');
+    setExporting(fmt);
+    try {
+      await api.download(`/projects/${project.id}/reports?fmt=${fmt}`);
+    } catch (err) {
+      setReportErr(err.message);
+    } finally {
+      setExporting('');
+    }
+  }
+
+  // --- Обработчики: двухфакторная аутентификация ---
+  async function handleTotpSetup() {
+    setTotpErr('');
+    setTotpMsg('');
+    setTotpBusy(true);
+    try {
+      const d = await api.post('/auth/2fa/setup');
+      setTotpSetup(d);
+    } catch (err) {
+      setTotpErr(err.message);
+    } finally {
+      setTotpBusy(false);
+    }
+  }
+
+  async function handleTotpConfirm(e) {
+    e.preventDefault();
+    setTotpErr('');
+    setTotpBusy(true);
+    try {
+      await api.post('/auth/2fa/confirm', { code: totpCode.trim() });
+      setTotpSetup(null);
+      setTotpCode('');
+      setTotpMsg('Двухфакторная аутентификация подключена.');
+      await reloadUser();
+    } catch (err) {
+      setTotpErr(err.message);
+    } finally {
+      setTotpBusy(false);
+    }
+  }
+
+  async function handleTotpDisable() {
+    const password = window.prompt('Для отключения второго фактора введите пароль:');
+    if (!password) return;
+    setTotpErr('');
+    setTotpMsg('');
+    setTotpBusy(true);
+    try {
+      await api.post('/auth/2fa/disable', { password });
+      setTotpMsg('Двухфакторная аутентификация отключена.');
+      await reloadUser();
+    } catch (err) {
+      setTotpErr(err.message);
+    } finally {
+      setTotpBusy(false);
+    }
+  }
+
+  const GROUP_LABELS = {
+    seo: 'SEO — классическая оптимизация',
+    tech: 'Техническое здоровье',
+    geo: 'GEO — локальное присутствие',
+    aeo: 'AEO — присутствие в ИИ-ответах',
+  };
+
   return (
     <div className="page">
       <h1 className="page-title">Настройки</h1>
-      <p className="page-subtitle">Проекты, ключевые фразы и источники данных</p>
+      <p className="page-subtitle">
+        Проекты, ключевые фразы, источники данных, настройка индекса и экспорт отчётов
+      </p>
 
       {/* ===== Проекты ===== */}
       <div className="card settings-card">
@@ -456,6 +587,174 @@ export default function Settings() {
                 {collectMsg}
               </div>
             )}
+          </>
+        )}
+      </div>
+
+      {/* ===== Веса групп индекса VVI ===== */}
+      <div className="card settings-card">
+        <h2 className="card-title">Веса групп индекса VVI</h2>
+        {!project || !weights ? (
+          <div className="empty-state">Сначала создайте и выберите проект.</div>
+        ) : (
+          <form onSubmit={handleSaveWeights}>
+            <p className="hint-text">
+              Веса групп Wg задают приоритеты продвижения: для интернет-магазина федерального
+              масштаба повышают вес SEO-группы, для локального бизнеса — GEO-группы. Сумма весов
+              должна равняться 1. Веса показателей внутри групп заданы методически и равномерны.
+            </p>
+            <div className="weights-grid">
+              {['seo', 'tech', 'geo', 'aeo'].map((g) => (
+                <label className="field" key={g}>
+                  <span className="field-label">{GROUP_LABELS[g]}</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={weights[g] ?? ''}
+                    onChange={(e) => handleWeightChange(g, e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className={'weights-sum ' + (Math.abs(weightsSum - 1) > 1e-6 ? 'invalid' : 'valid')}>
+              Сумма весов: {fmtNum(weightsSum, 2)} {Math.abs(weightsSum - 1) > 1e-6 ? '(должна быть 1)' : '✓'}
+            </div>
+
+            <p className="hint-text" style={{ marginTop: '16px' }}>
+              Пороговое правило управления по отклонению: рекомендации формируются, если индекс
+              опускается ниже порога V* или снижается за период больше, чем на δ.
+            </p>
+            <div className="weights-grid">
+              <label className="field">
+                <span className="field-label">Порог V* (0–100)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={threshold}
+                  onChange={(e) => setThreshold(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Допустимое снижение δ</span>
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={maxDrop}
+                  onChange={(e) => setMaxDrop(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="form-actions">
+              <button className="btn btn-primary" type="submit" disabled={savingWeights}>
+                {savingWeights ? 'Сохранение…' : 'Сохранить настройки индекса'}
+              </button>
+            </div>
+            {weightsMsg && <div className="alert alert-success">{weightsMsg}</div>}
+            {weightsErr && <div className="alert alert-error">{weightsErr}</div>}
+          </form>
+        )}
+      </div>
+
+      {/* ===== Двухфакторная аутентификация ===== */}
+      <div className="card settings-card">
+        <h2 className="card-title">Двухфакторная аутентификация (TOTP)</h2>
+        {user?.totp_enabled ? (
+          <>
+            <div className="alert alert-success">
+              Второй фактор подключён — при входе запрашивается код из приложения-аутентификатора.
+            </div>
+            <div className="form-actions">
+              <button className="btn btn-secondary" onClick={handleTotpDisable} disabled={totpBusy}>
+                Отключить
+              </button>
+            </div>
+          </>
+        ) : totpSetup ? (
+          <form onSubmit={handleTotpConfirm}>
+            <p className="hint-text">
+              Добавьте ключ в приложение-аутентификатор (Google Authenticator, Яндекс.Ключ и др.),
+              введя его вручную, затем подтвердите шестизначным кодом.
+            </p>
+            <div className="totp-secret">
+              <span className="field-label">Секретный ключ (base32):</span>
+              <code className="totp-key">{totpSetup.secret}</code>
+            </div>
+            <label className="field" style={{ maxWidth: '260px' }}>
+              <span className="field-label">Код подтверждения</span>
+              <input
+                className="input"
+                type="text"
+                inputMode="numeric"
+                placeholder="6 цифр"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                required
+                autoFocus
+              />
+            </label>
+            <div className="form-actions">
+              <button className="btn btn-primary" type="submit" disabled={totpBusy}>
+                {totpBusy ? 'Проверка…' : 'Подтвердить и включить'}
+              </button>
+              <button className="btn btn-secondary" type="button" onClick={() => setTotpSetup(null)}>
+                Отмена
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p className="hint-text">
+              Второй фактор защищает учётную запись даже при компрометации пароля: при входе
+              дополнительно запрашивается одноразовый код из приложения-аутентификатора.
+            </p>
+            <div className="form-actions">
+              <button className="btn btn-primary" onClick={handleTotpSetup} disabled={totpBusy}>
+                {totpBusy ? 'Подготовка…' : 'Подключить'}
+              </button>
+            </div>
+          </>
+        )}
+        {totpMsg && <div className="alert alert-success">{totpMsg}</div>}
+        {totpErr && <div className="alert alert-error">{totpErr}</div>}
+      </div>
+
+      {/* ===== Экспорт отчёта ===== */}
+      <div className="card settings-card">
+        <h2 className="card-title">Экспорт отчёта</h2>
+        {!project ? (
+          <div className="empty-state">Сначала создайте и выберите проект.</div>
+        ) : (
+          <>
+            <p className="hint-text">
+              Отчёт о видимости сводит текущее состояние проекта: индекс VVI и его группы, ключевые
+              показатели, присутствие в ИИ-ответах и приоритезированные рекомендации.
+            </p>
+            <div className="form-actions">
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleExport('pdf')}
+                disabled={Boolean(exporting)}
+              >
+                {exporting === 'pdf' ? 'Формирование…' : 'Скачать PDF'}
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleExport('xlsx')}
+                disabled={Boolean(exporting)}
+              >
+                {exporting === 'xlsx' ? 'Формирование…' : 'Скачать XLSX'}
+              </button>
+            </div>
+            {reportErr && <div className="alert alert-error">{reportErr}</div>}
           </>
         )}
       </div>

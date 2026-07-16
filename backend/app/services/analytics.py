@@ -104,7 +104,14 @@ def latest_raw_values(db: Session, project_id: int) -> dict[str, float]:
 
 
 def rankings_summary(db: Session, project_id: int, period_days: int = 30) -> list[dict]:
-    """Таблица позиций: текущая позиция и дельта за период по двум ПС."""
+    """Таблица позиций: текущая позиция и дельта за период по двум ПС.
+
+    Дельта — изменение значения позиции (pos − prev), поэтому отрицательная
+    величина означает рост в выдаче: фраза, поднявшаяся с 9-й строки на 1-ю,
+    получает дельту −8. Такое же соглашение действует для средней позиции на
+    сводном дашборде, и его же ожидает интерфейс, раскрашивающий уменьшение
+    позиции как улучшение.
+    """
     now = datetime.now(timezone.utc)
     keywords = db.scalars(select(Keyword).where(Keyword.project_id == project_id)).all()
     if not keywords:
@@ -135,7 +142,7 @@ def rankings_summary(db: Session, project_id: int, period_days: int = 30) -> lis
             prev = first.get((kw.id, engine))
             entry[engine] = {
                 "position": pos,
-                "delta": (prev - pos) if (pos is not None and prev is not None) else None,
+                "delta": (pos - prev) if (pos is not None and prev is not None) else None,
             }
         items.append(entry)
     items.sort(key=lambda x: (x["yandex"]["position"] or NOT_FOUND_POSITION))
@@ -271,10 +278,10 @@ def dashboard_payload(db: Session, project: Project) -> dict:
                  if p and p < NOT_FOUND_POSITION]
     avg_pos = round(sum(positions) / len(positions), 1) if positions else None
 
-    # Дельты за период: предыдущая позиция = текущая + delta (delta = prev − pos)
+    # Дельты за период: предыдущая позиция = текущая − delta (delta = pos − prev)
     def _prev(item, engine):
         pos, d = item[engine]["position"], item[engine]["delta"]
-        return (pos + d) if (pos is not None and d is not None) else pos
+        return (pos - d) if (pos is not None and d is not None) else pos
 
     top10_prev = sum(1 for i in found
                      if min(_prev(i, "yandex") or NOT_FOUND_POSITION,

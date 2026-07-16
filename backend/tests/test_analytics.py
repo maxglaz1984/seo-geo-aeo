@@ -10,8 +10,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models import Metric, Project, Role, User
-from app.services.analytics import vvi_current, webvitals_summary, weekly_raw_values
+from app.models import Engine, Keyword, Metric, Project, Ranking, Role, User
+from app.services.analytics import (
+    dashboard_payload,
+    rankings_summary,
+    vvi_current,
+    webvitals_summary,
+    weekly_raw_values,
+)
 
 
 @pytest.fixture()
@@ -81,6 +87,62 @@ class TestWeeklyRawValues:
         weekly = weekly_raw_values(db, project.id)
         raw = next(iter(weekly.values()))
         assert "top10_share" in raw and "top3_share" not in raw
+
+
+class TestRankingsSummary:
+    def _keyword(self, db, project):
+        kw = Keyword(project_id=project.id, phrase="bosch кофемашина для дома")
+        db.add(kw)
+        db.flush()
+        return kw
+
+    def test_rise_to_first_place_gives_negative_delta(self, db, project):
+        """Подъём с 9-й позиции на 1-ю — это рост, а не падение на 8 пунктов.
+
+        Дельта равна изменению значения позиции (pos − prev), поэтому улучшение
+        отрицательно. Интерфейс раскрашивает отрицательную дельту как рост;
+        обратный знак давал у фразы на первой позиции «↓ 8».
+        """
+        kw = self._keyword(db, project)
+        now = datetime.now(timezone.utc)
+        for weeks_ago, pos in ((4, 9), (0, 1)):
+            db.add(Ranking(keyword_id=kw.id, engine=Engine.yandex, position=pos,
+                           checked_at=now - timedelta(weeks=weeks_ago)))
+        db.commit()
+
+        row = rankings_summary(db, project.id)[0]
+        assert row["yandex"]["position"] == 1
+        assert row["yandex"]["delta"] == -8
+
+    def test_fall_gives_positive_delta(self, db, project):
+        kw = self._keyword(db, project)
+        now = datetime.now(timezone.utc)
+        for weeks_ago, pos in ((4, 3), (0, 12)):
+            db.add(Ranking(keyword_id=kw.id, engine=Engine.yandex, position=pos,
+                           checked_at=now - timedelta(weeks=weeks_ago)))
+        db.commit()
+
+        row = rankings_summary(db, project.id)[0]
+        assert row["yandex"]["delta"] == 9
+
+    def test_dashboard_top10_delta_uses_same_sign_convention(self, db, project):
+        """Сводный дашборд восстанавливает прошлую позицию из дельты.
+
+        Число запросов в ТОП-10 за период считается по прошлым позициям, и при
+        рассогласовании знака дельты они восстанавливались бы зеркально: рост в
+        ТОП-10 выглядел бы падением.
+        """
+        kw = self._keyword(db, project)
+        now = datetime.now(timezone.utc)
+        for weeks_ago, pos in ((4, 9), (0, 1)):        # фраза вошла в ТОП-3, была в ТОП-10
+            for engine in (Engine.yandex, Engine.google):
+                db.add(Ranking(keyword_id=kw.id, engine=engine, position=pos,
+                               checked_at=now - timedelta(weeks=weeks_ago)))
+        db.commit()
+
+        payload = dashboard_payload(db, project)
+        assert payload["avg_position"]["value"] == 1.0
+        assert payload["avg_position"]["delta"] == -8.0    # средняя позиция улучшилась
 
 
 class TestWebvitalsSummary:

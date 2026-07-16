@@ -10,15 +10,35 @@ export function isAuthenticated() {
   return Boolean(getToken());
 }
 
-export async function login(username, password) {
+// Ошибка входа, для которой требуется второй фактор: клиент показывает поле кода
+export class TotpRequiredError extends Error {
+  constructor() {
+    super('Введите код из приложения-аутентификатора');
+    this.name = 'TotpRequiredError';
+  }
+}
+
+export async function login(username, password, totpCode) {
+  const body = { username, password };
+  if (totpCode) body.totp_code = totpCode;
   const res = await fetch('/api/v1/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.json())?.detail || '';
+    } catch (e) {
+      /* тело не JSON */
+    }
+    // Пароль верен, но нужен второй фактор — сервер помечает это маркером
+    if (detail === 'totp_required') throw new TotpRequiredError();
     if (res.status === 401 || res.status === 403) {
-      throw new Error('Неверное имя пользователя или пароль');
+      throw new Error(detail && detail !== 'totp_required'
+        ? detail
+        : 'Неверное имя пользователя или пароль');
     }
     throw new Error('Не удалось выполнить вход (код ' + res.status + ')');
   }

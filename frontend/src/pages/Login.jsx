@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
-import { login, isAuthenticated } from '../auth';
+import { login, isAuthenticated, TotpRequiredError } from '../auth';
 
 export default function Login() {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [totpRequired, setTotpRequired] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -18,10 +20,16 @@ export default function Login() {
     setError('');
     setBusy(true);
     try {
-      await login(username.trim(), password);
+      await login(username.trim(), password, totpRequired ? totpCode.trim() : undefined);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err.message || 'Не удалось выполнить вход');
+      if (err instanceof TotpRequiredError) {
+        // Первый шаг пройден — запрашиваем код второго фактора
+        setTotpRequired(true);
+        setError('');
+      } else {
+        setError(err.message || 'Не удалось выполнить вход');
+      }
     } finally {
       setBusy(false);
     }
@@ -58,13 +66,31 @@ export default function Login() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            readOnly={totpRequired}
           />
         </label>
+
+        {totpRequired && (
+          <label className="field">
+            <span className="field-label">Код подтверждения</span>
+            <input
+              className="input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="6 цифр из приложения-аутентификатора"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              required
+              autoFocus
+            />
+          </label>
+        )}
 
         {error && <div className="alert alert-error">{error}</div>}
 
         <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
-          {busy ? 'Вход…' : 'Войти'}
+          {busy ? 'Вход…' : totpRequired ? 'Подтвердить' : 'Войти'}
         </button>
       </form>
     </div>

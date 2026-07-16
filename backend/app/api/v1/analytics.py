@@ -64,12 +64,6 @@ def dashboard(project: Project = Depends(get_project), db: Session = Depends(get
                                    Recommendation.status == RecStatus.new)
                             .order_by(Recommendation.priority.desc()).limit(5))
     ]
-    from app.models import Metric
-
-    forecast_row = db.scalar(select(Metric).where(
-        Metric.project_id == project.id, Metric.metric_code == "vvi_forecast_4w",
-    ).order_by(Metric.ts.desc()))
-    payload["vvi"]["forecast_4w"] = round(forecast_row.value, 1) if forecast_row else None
     return payload
 
 
@@ -103,3 +97,21 @@ def metrics(project: Project = Depends(get_project), db: Session = Depends(get_d
     rows = db.scalars(q.order_by(Metric.ts).limit(limit).offset(offset)).all()
     return {"items": [{"metric_code": m.metric_code, "source": m.source, "engine": m.engine,
                        "ts": m.ts.isoformat(), "value": m.value} for m in rows]}
+
+
+@router.get("/{project_id}/reports")
+def report(fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+           project: Project = Depends(get_project), db: Session = Depends(get_db)):
+    """Экспорт отчёта о видимости в PDF или XLSX (ФТ-12, ресурс /reports).
+
+    Отчёт формируется по текущему состоянию проекта и отдаётся как вложение.
+    """
+    from fastapi.responses import Response
+
+    from app.services.reports import build_report
+
+    content, filename, media = build_report(db, project, fmt)
+    return Response(
+        content=content, media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

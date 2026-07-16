@@ -5,7 +5,9 @@ Access-токен короткоживущий, содержит идентиф�
 Роли: администратор, SEO-специалист, маркетолог, наблюдатель (только чтение).
 """
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
+import pyotp
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
@@ -19,6 +21,8 @@ from app.models import Role, User
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.api_v1_prefix}/auth/login")
 
+TOTP_ISSUER = "Система анализа SEO/GEO/AEO"
+
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
@@ -26,6 +30,29 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     return pwd_context.verify(plain, hashed)
+
+
+def generate_totp_secret() -> str:
+    """Секрет второго фактора в кодировке base32 (раздел 1.3.4)."""
+    return pyotp.random_base32()
+
+
+def totp_uri(user: User, secret: str) -> str:
+    """Ссылка otpauth:// для приложения-аутентификатора."""
+    label = quote(f"{TOTP_ISSUER}:{user.username}", safe=":@")
+    return f"otpauth://totp/{label}?secret={secret}&issuer={quote(TOTP_ISSUER)}"
+
+
+def verify_totp(secret: str, code: str) -> bool:
+    """Проверка одноразового кода.
+
+    Допуск в один шаг (valid_window=1) компенсирует расхождение часов клиента и
+    сервера: без него код, введённый на границе 30-секундного окна, отвергался бы
+    при верном устройстве.
+    """
+    if not secret or not code:
+        return False
+    return pyotp.TOTP(secret).verify(code.strip().replace(" ", ""), valid_window=1)
 
 
 def create_token(user: User, token_type: str = "access") -> str:
